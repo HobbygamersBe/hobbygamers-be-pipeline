@@ -31,8 +31,11 @@ def _parse_dt(dt):
     except ValueError:
         pass
     try:
-        return datetime.fromisoformat(s)
-    except ValueError:
+        d = datetime.fromisoformat(s)
+            if d.tzinfo is not None:
+                d = d.replace(tzinfo=None)
+            return d
+        except ValueError:
         return None
 
 
