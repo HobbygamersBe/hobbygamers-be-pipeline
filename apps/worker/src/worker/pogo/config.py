@@ -6,7 +6,9 @@ BASE_URL = os.environ.get("HG_WP_BASE_URL", "https://hobbygamers.be").rstrip("/"
 WP_USER = os.environ.get("HG_WP_USER", "Cox Cos News")
 WP_APP_PASSWORD = os.environ.get("HG_WP_APP_PASSWORD", "")
 FORUM_SLUG = os.environ.get("HG_WP_FORUM_SLUG", "pokemon-go")
-CATEGORY_SLUG = os.environ.get("HG_WP_CATEGORY_SLUG", "")  # categorie voor grote-event-berichten
+# Categorie voor grote-event-berichten: "Belangrijk GO nieuws" (zonder categorie
+# krijgt een REST-post automatisch de defaultcategorie "ad", les uit nov. 2026).
+CATEGORY_SLUG = os.environ.get("HG_WP_CATEGORY_SLUG", "belangrijk-go-nieuws")
 MODEL = os.environ.get("HG_MODEL", "mistral-small-latest")
 
 EVENTS_URL = "https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.json"
