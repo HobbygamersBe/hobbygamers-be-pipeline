@@ -4,8 +4,7 @@ Droogloop is de standaard (input dry_run: true): alles wordt verwerkt en gelogd,
 niets gepost. Live zetten = input {"dry_run": false} via het schema.
 """
 
-from __future__ import annotations
-
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -92,7 +91,7 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         window_end = now + timedelta(days=config.WINDOW_DAYS)
 
-        def _parse(dt: str) -> datetime | None:
+        def _parse(dt: str):
             try:
                 return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
             except (ValueError, TypeError):
@@ -123,8 +122,7 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
             if key in existing:
                 continue
             todo.append({"ev": ev, "key": key, "big": scraper.is_big_event(ev)})
-        # Urgentie: binnen 7 dagen eerst, dan lopende (binnenkort einde), dan rest.
-        def prio(item: dict[str, Any]) -> tuple:
+        def prio(item):
             s = _parse(item["ev"]["start"])
             e = _parse(item["ev"]["end"])
             if s <= now:
@@ -212,7 +210,7 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
         topics = await wp.list_author_topics(int(me["id"]))
         existing = wp_mod.existing_topic_keys(topics)
 
-        def _parse(dt: str) -> datetime | None:
+        def _parse(dt: str):
             try:
                 return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
             except (ValueError, TypeError):
