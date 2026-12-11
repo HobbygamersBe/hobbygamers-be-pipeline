@@ -6,8 +6,6 @@ en per event de inhoudelijke secties van de LeekDuck-eventpagina scrapen
 raid-bosses voor raid-events.
 """
 
-from __future__ import annotations
-
 import html
 import re
 from typing import Any
@@ -186,9 +184,21 @@ def is_big_event(event: dict[str, Any]) -> bool:
         return True
     try:
         from datetime import datetime
-        fmt = "%Y-%m-%d %H:%M"
-        s = datetime.strptime(str(event.get("start")), fmt)
-        e = datetime.strptime(str(event.get("end")), fmt)
-        return (e - s).days >= config.BIG_MIN_DURATION_DAYS
+        s = _parse_dt(str(event.get("start")))
+        e = _parse_dt(str(event.get("end")))
+        return s is not None and e is not None and (e - s).days >= config.BIG_MIN_DURATION_DAYS
     except (ValueError, TypeError):
         return False
+
+
+def _parse_dt(dt: str):
+    """ScrapedDuck gebruikt ISO ('2026-12-02T06:00:00.000'); oude notatie ook toestaan."""
+    from datetime import datetime
+    try:
+        return datetime.strptime(dt, "%Y-%m-%d %H:%M")
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(dt)
+    except ValueError:
+        return None
