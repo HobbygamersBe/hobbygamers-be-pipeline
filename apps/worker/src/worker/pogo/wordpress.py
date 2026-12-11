@@ -115,8 +115,9 @@ class WordPress:
 
     @staticmethod
     def _dash_norm(s: str) -> str:
-        # en/em-dashes gelijkschakelen met koppelteken (v1.9 gebruikt een en dash in de titel)
-        return str(s).replace("\u2013", "-").replace("\u2014", "-").lower()
+        # HTML-entities (&amp;), en/em-dashes gelijkschakelen (v1.9-titel bevat beide)
+        import html as _html
+        return _html.unescape(str(s)).replace("\u2013", "-").replace("\u2014", "-").lower()
 
     async def find_index_topic(self, author_id: int, topics: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         if topics is None:
