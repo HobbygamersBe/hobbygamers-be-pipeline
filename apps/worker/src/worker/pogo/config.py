@@ -1,0 +1,33 @@
+"""Instellingen van de Hobbygamers Pokemon GO-pipeline (omgevingsvariabelen)."""
+
+import os
+
+BASE_URL = os.environ.get("HG_WP_BASE_URL", "https://hobbygamers.be").rstrip("/")
+WP_USER = os.environ.get("HG_WP_USER", "Cox Cos News")
+WP_APP_PASSWORD = os.environ.get("HG_WP_APP_PASSWORD", "")
+FORUM_SLUG = os.environ.get("HG_WP_FORUM_SLUG", "pokemon-go")
+CATEGORY_SLUG = os.environ.get("HG_WP_CATEGORY_SLUG", "")  # categorie voor grote-event-berichten
+MODEL = os.environ.get("HG_MODEL", "mistral-small-latest")
+
+EVENTS_URL = "https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.json"
+
+# Events tot X dagen vooraf worden opgepakt (zelfde venster als de PHP-snippet v1.9).
+WINDOW_DAYS = int(os.environ.get("HG_WINDOW_DAYS", "14"))
+# Spreiding: max. nieuwe topics/berichten per kalenderdag (telt mee met wat de
+# PHP-snippet al plaatste; na de overgang is de workflow de enige poster).
+MAX_NEW_PER_DAY = int(os.environ.get("HG_MAX_NEW_PER_DAY", "2"))
+
+# Titel van de gepinde agenda-index (zelfde als de bestaande uit v1.9).
+INDEX_TITLE = "Pokemon GO - events & agenda"
+
+# Grote events: eventType of naam-patronen (Community Days, seizoenen,
+# GO Fest-achtigen). Alles wat niet matched = klein event (forum-topic).
+BIG_EVENT_TYPES = {"community-day", "season"}
+BIG_NAME_PATTERNS = (
+    "community day", "communityday",
+    "season", "seizoen",
+    "go fest", "gofest", "go tour", "gotour",
+    "grand event",
+)
+# Daarnaast: events die langer dan dit aantal dagen lopen zijn ook "groot" (seizoenen-achtigen).
+BIG_MIN_DURATION_DAYS = 14
