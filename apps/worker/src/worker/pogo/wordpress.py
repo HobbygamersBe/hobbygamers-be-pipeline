@@ -118,8 +118,9 @@ class WordPress:
         # en/em-dashes gelijkschakelen met koppelteken (v1.9 gebruikt een en dash in de titel)
         return str(s).replace("\u2013", "-").replace("\u2014", "-").lower()
 
-    async def find_index_topic(self, author_id: int) -> dict[str, Any] | None:
-        topics = await self.list_author_topics(author_id)
+    async def find_index_topic(self, author_id: int, topics: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        if topics is None:
+            topics = await self.list_author_topics(author_id)
         target = self._dash_norm(config.INDEX_TITLE)
         for t in topics:
             title = t.get("title", "")
