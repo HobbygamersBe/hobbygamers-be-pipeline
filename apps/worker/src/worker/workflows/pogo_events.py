@@ -21,11 +21,24 @@ DAYS_NL = ["ma", "di", "wo", "do", "vr", "za", "zo"]
 MONTHS_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
 
 
-def fmt_datum(start: str, end: str) -> str:
+def _parse_dt(dt):
+    """ScrapedDuck gebruikt ISO ('2026-12-02T06:00:00.000'); oude notatie ook toestaan."""
+    if dt is None:
+        return None
+    s = str(dt)
     try:
-        s = datetime.strptime(str(start), "%Y-%m-%d %H:%M")
-        e = datetime.strptime(str(end), "%Y-%m-%d %H:%M")
-    except (ValueError, TypeError):
+        return datetime.strptime(s, "%Y-%m-%d %H:%M")
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def fmt_datum(start, end) -> str:
+    s, e = _parse_dt(start), _parse_dt(end)
+    if not s or not e:
         return f"{start} t/m {end}"
     def d(x: datetime) -> str:
         return f"{DAYS_NL[x.weekday()]} {x.day} {MONTHS_NL[x.month - 1]} {x.year}"
@@ -93,20 +106,15 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         window_end = now + timedelta(days=config.WINDOW_DAYS)
 
-        def _parse(dt: str):
-            try:
-                return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
-            except (ValueError, TypeError):
-                return None
-
         in_window = []
         for ev in events:
-            s, e = _parse(ev.get("start")), _parse(ev.get("end"))
+            s, e = _parse_dt(ev.get("start")), _parse_dt(ev.get("end"))
             if not s or not e or e <= now:
                 continue
             if s > window_end:
                 continue
             in_window.append(ev)
+        log.append(f"BRON: {len(in_window)} event(s) binnen het venster (niet afgelopen).")
 
         me = await wp.me()
         if not me:
@@ -125,8 +133,8 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
                 continue
             todo.append({"ev": ev, "key": key, "big": scraper.is_big_event(ev)})
         def prio(item):
-            s = _parse(item["ev"]["start"])
-            e = _parse(item["ev"]["end"])
+            s = _parse_dt(item["ev"]["start"])
+            e = _parse_dt(item["ev"]["end"])
             if s <= now:
                 return (1, e)
             if s <= now + timedelta(days=7):
@@ -212,12 +220,6 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
         topics = await wp.list_author_topics(int(me["id"]))
         existing = wp_mod.existing_topic_keys(topics)
 
-        def _parse(dt: str):
-            try:
-                return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
-            except (ValueError, TypeError):
-                return None
-
         items = []
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         for ev in events:
@@ -225,7 +227,7 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
             topic = existing.get(key)
             if not topic:
                 continue
-            s, e = _parse(ev.get("start")), _parse(ev.get("end"))
+            s, e = _parse_dt(ev.get("start")), _parse_dt(ev.get("end"))
             if not s or (e and e < now):
                 continue
             items.append({"ev": ev, "topic": topic, "start": s, "end": e,
