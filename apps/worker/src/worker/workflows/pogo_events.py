@@ -264,6 +264,10 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
         content = "\n".join(html_parts)
 
         index = await wp.find_index_topic(int(me["id"]))
+        if index is None:
+            dbg_topics = await wp.list_author_topics(int(me["id"]))
+            ag = [str(tt.get("title", "")) for tt in dbg_topics if "agenda" in str(tt.get("title", "")).lower()]
+            log.append(f"DEBUG: index niet gevonden; {len(dbg_topics)} topics van auteur; agenda-achtige titels: {ag}")
         if dry_run:
             log.append(f"DROOGLOOP: zou index-topic {config.INDEX_TITLE} "
                        f"{'bijwerken (#' + str(index['id']) + ')' if index else 'aanmaken'} met {len(items)} items.")
