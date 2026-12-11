@@ -263,8 +263,7 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
             log.append(f"DROOGLOOP: zou index-topic {config.INDEX_TITLE} "
                        f"{'bijwerken (#' + str(index['id']) + ')' if index else 'aanmaken'} met {len(items)} items.")
         elif index:
-            r = await wp._get(f"wp/v2/topics/{index['id']}", {"context": "edit"})
-            current = str(r.json().get("content", {}).get("raw", "")) if r.status_code == 200 else ""
+            current = await wp.get_topic_content(int(index["id"]))
             if current.strip() and current.strip() == content.strip():
                 log.append("AGENDA: index al actueel, geen wijziging nodig.")
             else:
