@@ -1,0 +1,306 @@
+"""Cox Cos News 2.0: de Hobbygamers Pokemon GO-event-pipeline als Mistral Workflow.
+
+Droogloop is de standaard (input dry_run: true): alles wordt verwerkt en gelogd,
+niets gepost. Live zetten = input {"dry_run": false} via het schema.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import mistralai.workflows as workflows
+from mistralai.workflows import Depends
+from mistralai.workflows.client import get_mistral_client
+from pydantic import BaseModel, Field
+
+from worker.pogo import config, prompts, scraper
+
+DAYS_NL = ["ma", "di", "wo", "do", "vr", "za", "zo"]
+MONTHS_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
+
+
+def fmt_datum(start: str, end: str) -> str:
+    try:
+        s = datetime.strptime(str(start), "%Y-%m-%d %H:%M")
+        e = datetime.strptime(str(end), "%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return f"{start} t/m {end}"
+    def d(x: datetime) -> str:
+        return f"{DAYS_NL[x.weekday()]} {x.day} {MONTHS_NL[x.month - 1]} {x.year}"
+    if s.date() == e.date():
+        return f"{d(s)} ({s.hour:02d}:{s.minute:02d} - {e.hour:02d}:{e.minute:02d} uur)"
+    return f"{d(s)} {s.hour:02d}:{s.minute:02d} uur t/m {d(e)} {e.hour:02d}:{e.minute:02d} uur"
+
+
+def base_topic_html(ev: dict[str, Any], info: dict[str, Any]) -> str:
+    """Zelfde opbouw als de PHP-snippet v1.9 (Engels); het model vertaalt ze daarna."""
+    parts: list[str] = []
+    if ev.get("image"):
+        parts.append(f'<p><img src="{ev["image"]}" alt="{ev["name"]}" width="100%" /></p>')
+    datum = fmt_datum(ev.get("start"), ev.get("end"))
+    parts.append(f'<p><strong>{ev["name"]}</strong> runs {datum}.</p>')
+    parts.append('<p><span class="hg-event-status">Event</span></p>')
+    if ev.get("heading"):
+        parts.append(f'<p><em>Category: {ev["heading"]}</em></p>')
+    if info.get("raid_bosses"):
+        label = "Raid Hour with:" if ev.get("eventType") == "raid-hour" else (
+            "Raid boss in this event:" if len(info["raid_bosses"]) == 1 else "Raid bosses in this event:")
+        if len(info["raid_bosses"]) == 1:
+            b = info["raid_bosses"][0]
+            shiny = " &#10024;" if b.get("shiny") else ""
+            parts.append(f'<p>{label} <strong>{b["name"]}</strong>{shiny}</p>')
+        else:
+            items = "".join(
+                f'<li>{b["name"]}{" &#10024;" if b.get("shiny") else ""}</li>' for b in info["raid_bosses"]
+            )
+            parts.append(f"<p>{label}</p><ul>{items}</ul>")
+    for sec in info.get("sections", []):
+        parts.append(f'<h3>{sec["label"]}</h3>{sec["html"]}')
+    link = ev.get("link") or "https://leekduck.com/events/"
+    parts.append(
+        f'<p>Full official event info: <a href="{link}" target="_blank" rel="noopener">LeekDuck.com - {ev["name"]}</a>.</p>'
+    )
+    parts.append("<p>Tip your fellow players, share your catches or ask questions below!</p>")
+    parts.append("<p><em>Event info from LeekDuck.com, collected by ScrapedDuck.</em></p>")
+    return "\n".join(parts)
+
+
+class PipelineInput(BaseModel):
+    dry_run: bool = Field(default=True, description="true = alleen loggen, niets posten")
+    max_events: int = Field(default=0, description="Optioneel: verwerk max N events deze run (0 = alles)")
+
+
+class PipelineReport(BaseModel):
+    log: list[str] = Field(default_factory=list)
+    new_topics: int = 0
+    new_drafts: int = 0
+    updated_index: bool = False
+
+
+# ------------------------------------------------------------------ activities
+
+@workflows.activity()
+async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
+    """Events ophalen, venster+dedupe toepassen, classificeren; niets posten."""
+    log: list[str] = [f"=== Cox Cos News 2.0 - run {'DROOGLOOP' if dry_run else 'LIVE'} ==="]
+    from worker.pogo import wordpress as wp_mod
+    wp = wp_mod.WordPress(log)
+    try:
+        events = await scraper.fetch_events()
+        log.append(f"BRON: {len(events)} events in events.json (venster: {config.WINDOW_DAYS} dagen).")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        window_end = now + timedelta(days=config.WINDOW_DAYS)
+
+        def _parse(dt: str) -> datetime | None:
+            try:
+                return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
+            except (ValueError, TypeError):
+                return None
+
+        in_window = []
+        for ev in events:
+            s, e = _parse(ev.get("start")), _parse(ev.get("end"))
+            if not s or not e or e <= now:
+                continue
+            if s > window_end:
+                continue
+            in_window.append(ev)
+
+        me = await wp.me()
+        if not me:
+            return {"log": log, "todo": [], "author_id": 0, "forum_id": 0}
+        author_id = int(me["id"])
+        forum_id = await wp.forum_id()
+        topics = await wp.list_author_topics(author_id)
+        existing = wp_mod.existing_topic_keys(topics)
+        log.append(f"WORDPRESS: auteur '{me.get('name')}' (id {author_id}), forum id {forum_id}, "
+                   f"{len(topics)} bestaande topics van de auteur.")
+
+        todo = []
+        for ev in in_window:
+            key = wp_mod.topic_key(ev["name"])
+            if key in existing:
+                continue
+            todo.append({"ev": ev, "key": key, "big": scraper.is_big_event(ev)})
+        # Urgentie: binnen 7 dagen eerst, dan lopende (binnenkort einde), dan rest.
+        def prio(item: dict[str, Any]) -> tuple:
+            s = _parse(item["ev"]["start"])
+            e = _parse(item["ev"]["end"])
+            if s <= now:
+                return (1, e)
+            if s <= now + timedelta(days=7):
+                return (0, s)
+            return (2, s)
+        todo.sort(key=prio)
+        log.append(f"PLAN: {len(todo)} nieuw(e) event(s) te verwerken "
+                   f"({sum(1 for t in todo if t['big'])} groot, {sum(1 for t in todo if not t['big'])} klein).")
+        return {"log": log, "todo": todo, "author_id": author_id, "forum_id": forum_id}
+    finally:
+        await wp.close()
+
+
+@workflows.activity()
+async def process_event(item: dict[str, Any], dry_run: bool,
+                        client: Any = Depends(get_mistral_client)) -> dict[str, Any]:
+    """Een event verwerken: scrape -> NL maken -> posten (of loggen in droogloop)."""
+    log: list[str] = []
+    ev = item["ev"]
+    big = item["big"]
+    datum = fmt_datum(ev.get("start"), ev.get("end"))
+    page_html = await scraper.fetch_event_html(ev.get("link") or "")
+    info = scraper.extract_event_info(ev, page_html)
+    base_html = base_topic_html(ev, info)
+    log.append(f"EVENT: '{ev['name']}' ({datum}) - {'GROOT -> site-bericht (concept)' if big else 'klein -> forum-topic'}, "
+               f"{len(info.get('raid_bosses', []))} boss(es), {len(info.get('sections', []))} secties gescrapet.")
+
+    user_tmpl = prompts.ARTICLE_USER_TMPL if big else prompts.FORUM_USER_TMPL
+    user_msg = user_tmpl.format(
+        name=ev["name"], datum=datum, heading=ev.get("heading") or "-",
+        content=base_html[:12000],
+    )
+    content_nl = ""
+    try:
+        response = await client.chat.complete_async(
+            model=config.MODEL,
+            messages=[
+                {"role": "system", "content": prompts.SYSTEM_ARTICLE if big else prompts.SYSTEM_FORUM},
+                {"role": "user", "content": user_msg},
+            ],
+            temperature=0.3,
+        )
+        content_nl = (response.choices[0].message.content or "").strip()
+    except Exception as exc:  # noqa: BLE001 - vangnet: Engelse fallback
+        log.append(f"MODEL: vertaling mislukt ({exc}); Engelse fallback gebruikt.")
+    if not content_nl or ("<p" not in content_nl and "<!-- wp:" not in content_nl):
+        content_nl = base_html
+        log.append("MODEL: leeg/ongeldig antwoord; Engelse fallback gebruikt.")
+    title = f"PKM GO {ev['name'].strip()} ({datum})"
+
+    from worker.pogo import wordpress as wp_mod
+    wp = wp_mod.WordPress(log)
+    try:
+        if dry_run:
+            log.append(f"DROOGLOOP: zou {'concept-bericht' if big else 'forum-topic'} '{title}' aanmaken "
+                       f"({len(content_nl)} tekens).")
+            return {"log": log, "title": title, "big": big}
+        if big:
+            post_id = await wp.create_draft_post(f"Pokemon GO: {ev['name'].strip()}", content_nl)
+            if post_id:
+                log.append(f"BERICHT: concept #{post_id} aangemaakt voor '{ev['name']}'.")
+        else:
+            forum_id = await wp.forum_id()
+            topic_id = await wp.create_topic(forum_id, title, content_nl) if forum_id else 0
+            if topic_id:
+                log.append(f"TOPIC: #{topic_id} aangemaakt voor '{ev['name']}'.")
+        return {"log": log, "title": title, "big": big}
+    finally:
+        await wp.close()
+
+
+@workflows.activity()
+async def update_index(dry_run: bool) -> dict[str, Any]:
+    """De gepinde agenda-index bijwerken (bestaand topic, in place)."""
+    log: list[str] = []
+    events = await scraper.fetch_events()
+    from worker.pogo import wordpress as wp_mod
+    wp = wp_mod.WordPress(log)
+    try:
+        me = await wp.me()
+        if not me:
+            return {"log": log}
+        topics = await wp.list_author_topics(int(me["id"]))
+        existing = wp_mod.existing_topic_keys(topics)
+
+        def _parse(dt: str) -> datetime | None:
+            try:
+                return datetime.strptime(str(dt), "%Y-%m-%d %H:%M")
+            except (ValueError, TypeError):
+                return None
+
+        items = []
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        for ev in events:
+            key = wp_mod.topic_key(ev["name"])
+            topic = existing.get(key)
+            if not topic:
+                continue
+            s, e = _parse(ev.get("start")), _parse(ev.get("end"))
+            if not s or (e and e < now):
+                continue
+            items.append({"ev": ev, "topic": topic, "start": s, "end": e,
+                          "loopt": bool(s <= now and e and now <= e)})
+        items.sort(key=lambda it: (-(it["start"].year * 12 + it["start"].month), it["start"]))
+        log.append(f"AGENDA: {len(items)} toekomstige/lopende events met een topic.")
+
+        html_parts = [
+            "<p>Dit is de agenda van alle Pokemon GO-events met een eigen topic op het forum, "
+            "gegroepeerd per maand. Lopende events zijn in het groen aangeduid. "
+            "De lijst wordt automatisch bijgewerkt.</p>"
+        ]
+        huidige = ""
+        for it in items:
+            maand = f"{MONTHS_NL[it['start'].month - 1]} {it['start'].year}"
+            if maand != huidige:
+                if huidige:
+                    html_parts.append("</ul>")
+                html_parts.append(f"<h3>{maand}</h3><ul>")
+                huidige = maand
+            d1 = f"{DAYS_NL[it['start'].weekday()]} {it['start'].day} {MONTHS_NL[it['start'].month - 1]}"
+            d2 = f"{DAYS_NL[it['end'].weekday()]} {it['end'].day} {MONTHS_NL[it['end'].month - 1]}"
+            datum = d1 if it["start"].date() == it["end"].date() else f"{d1} t/m {d2}"
+            loopt = ' <strong class="hg-loopt-nu">&#9654; loopt nu</strong>' if it["loopt"] else ""
+            html_parts.append(
+                f'<li><strong>{datum}</strong> &ndash; '
+                f'<a href="{it["topic"].get("link", "")}">{it["ev"]["name"]}</a>{loopt}</li>'
+            )
+        if huidige:
+            html_parts.append("</ul>")
+        content = "\n".join(html_parts)
+
+        index = await wp.find_index_topic(int(me["id"]))
+        if dry_run:
+            log.append(f"DROOGLOOP: zou index-topic {config.INDEX_TITLE} "
+                       f"{'bijwerken (#' + str(index['id']) + ')' if index else 'aanmaken'} met {len(items)} items.")
+        elif index:
+            r = await wp._get(f"wp/v2/topics/{index['id']}", {"context": "edit"})
+            current = str(r.json().get("content", {}).get("raw", "")) if r.status_code == 200 else ""
+            if current.strip() and current.strip() == content.strip():
+                log.append("AGENDA: index al actueel, geen wijziging nodig.")
+            else:
+                ok = await wp.update_topic_content(int(index["id"]), content)
+                log.append(f"AGENDA: index #{index['id']} bijgewerkt." if ok else "AGENDA: index-bijwerking mislukt.")
+        else:
+            log.append(f"AGENDA: geen index-topic gevonden op titel '{config.INDEX_TITLE}' - "
+                       "bestaande (gepinde) index zoeken en titel in config overnemen.")
+        return {"log": log}
+    finally:
+        await wp.close()
+
+
+# ------------------------------------------------------------------ workflow
+
+@workflows.workflow.define(name="pogo-event-pipeline")
+class PogoEventPipeline:
+    @workflows.workflow.entrypoint
+    async def run(self, input: PipelineInput) -> PipelineReport:
+        plan = await fetch_and_plan(input.dry_run)
+        log: list[str] = plan.get("log", [])
+        report = PipelineReport(log=log)
+        todo = plan.get("todo", [])
+        if input.max_events and input.max_events > 0:
+            todo = todo[: input.max_events]
+        for item in todo:
+            result = await process_event(item, input.dry_run)
+            report.log.extend(result.get("log", []))
+            if not input.dry_run:
+                joined = " ".join(result.get("log", []))
+                if result.get("big") and "BERICHT:" in joined:
+                    report.new_drafts += 1
+                if not result.get("big") and "TOPIC:" in joined:
+                    report.new_topics += 1
+        idx = await update_index(input.dry_run)
+        report.log.extend(idx.get("log", []))
+        report.updated_index = any("AGENDA: index #" in r for r in report.log)
+        report.log.append("=== EINDE RUN ===")
+        return report
