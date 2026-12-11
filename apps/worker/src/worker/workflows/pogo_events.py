@@ -2,6 +2,10 @@
 
 Droogloop is de standaard (input dry_run: true): alles wordt verwerkt en gelogd,
 niets gepost. Live zetten = input {"dry_run": false} via het schema.
+
+Let op: modules die httpx gebruiken (pogo.scraper / pogo.wordpress) mogen NIET op
+top-niveau geïmporteerd worden - de workflow-sandbox verbiedt netwerk-imports in
+workflow-code. Daarom importeren de activities ze binnen de functie.
 """
 
 import re
@@ -12,8 +16,6 @@ import mistralai.workflows as workflows
 from mistralai.workflows import Depends
 from mistralai.workflows.client import get_mistral_client
 from pydantic import BaseModel, Field
-
-from worker.pogo import config, prompts, scraper
 
 DAYS_NL = ["ma", "di", "wo", "do", "vr", "za", "zo"]
 MONTHS_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
@@ -82,8 +84,8 @@ class PipelineReport(BaseModel):
 @workflows.activity()
 async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
     """Events ophalen, venster+dedupe toepassen, classificeren; niets posten."""
+    from worker.pogo import config, scraper, wordpress as wp_mod
     log: list[str] = [f"=== Cox Cos News 2.0 - run {'DROOGLOOP' if dry_run else 'LIVE'} ==="]
-    from worker.pogo import wordpress as wp_mod
     wp = wp_mod.WordPress(log)
     try:
         events = await scraper.fetch_events()
@@ -142,6 +144,7 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
 async def process_event(item: dict[str, Any], dry_run: bool,
                         client: Any = Depends(get_mistral_client)) -> dict[str, Any]:
     """Een event verwerken: scrape -> NL maken -> posten (of loggen in droogloop)."""
+    from worker.pogo import config, prompts, scraper, wordpress as wp_mod
     log: list[str] = []
     ev = item["ev"]
     big = item["big"]
@@ -175,7 +178,6 @@ async def process_event(item: dict[str, Any], dry_run: bool,
         log.append("MODEL: leeg/ongeldig antwoord; Engelse fallback gebruikt.")
     title = f"PKM GO {ev['name'].strip()} ({datum})"
 
-    from worker.pogo import wordpress as wp_mod
     wp = wp_mod.WordPress(log)
     try:
         if dry_run:
@@ -199,9 +201,9 @@ async def process_event(item: dict[str, Any], dry_run: bool,
 @workflows.activity()
 async def update_index(dry_run: bool) -> dict[str, Any]:
     """De gepinde agenda-index bijwerken (bestaand topic, in place)."""
+    from worker.pogo import config, scraper, wordpress as wp_mod
     log: list[str] = []
     events = await scraper.fetch_events()
-    from worker.pogo import wordpress as wp_mod
     wp = wp_mod.WordPress(log)
     try:
         me = await wp.me()
