@@ -210,17 +210,19 @@ async def process_event(item: dict[str, Any], dry_run: bool,
 
 
 @workflows.activity()
-async def update_index(dry_run: bool) -> dict[str, Any]:
+async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
     """De gepinde agenda-index bijwerken (bestaand topic, in place)."""
     from worker.pogo import config, scraper, wordpress as wp_mod
     log: list[str] = []
     events = await scraper.fetch_events()
     wp = wp_mod.WordPress(log)
     try:
-        me = await wp.me()
-        if not me:
-            return {"log": log}
-        topics = await wp.list_author_topics(int(me["id"]))
+        if not author_id:
+            me = await wp.me()
+            if not me:
+                return {"log": log}
+            author_id = int(me["id"])
+        topics = await wp.list_author_topics(author_id)
         existing = wp_mod.existing_topic_keys(topics)
 
         items = []
@@ -263,11 +265,10 @@ async def update_index(dry_run: bool) -> dict[str, Any]:
             html_parts.append("</ul>")
         content = "\n".join(html_parts)
 
-        index = await wp.find_index_topic(int(me["id"]))
+        index = await wp.find_index_topic(author_id, topics)
         if index is None:
-            dbg_topics = await wp.list_author_topics(int(me["id"]))
-            ag = [str(tt.get("title", "")) for tt in dbg_topics if "agenda" in str(tt.get("title", "")).lower()]
-            log.append(f"DEBUG: index niet gevonden; {len(dbg_topics)} topics van auteur; agenda-achtige titels: {ag}")
+            ag = [str(tt.get("title", "")) for tt in topics if "agenda" in str(tt.get("title", "")).lower()]
+            log.append(f"AGENDA-DEBUG: index niet gevonden; {len(topics)} topics van auteur; agenda-achtige titels: {ag}")
         if dry_run:
             log.append(f"DROOGLOOP: zou index-topic {config.INDEX_TITLE} "
                        f"{'bijwerken (#' + str(index['id']) + ')' if index else 'aanmaken'} met {len(items)} items.")
@@ -307,7 +308,7 @@ class PogoEventPipeline:
                     report.new_drafts += 1
                 if not result.get("big") and "TOPIC:" in joined:
                     report.new_topics += 1
-        idx = await update_index(input.dry_run)
+        idx = await update_index(input.dry_run, int(plan.get("author_id", 0) or 0))
         report.log.extend(idx.get("log", []))
         report.updated_index = any("AGENDA: index #" in r for r in report.log)
         report.log.append("=== EINDE RUN ===")
