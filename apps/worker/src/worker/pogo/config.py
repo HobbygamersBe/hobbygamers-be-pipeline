@@ -20,7 +20,7 @@ WINDOW_DAYS = int(os.environ.get("HG_WINDOW_DAYS", "14"))
 MAX_NEW_PER_DAY = int(os.environ.get("HG_MAX_NEW_PER_DAY", "2"))
 
 # Titel van de gepinde agenda-index (zelfde als de bestaande uit v1.9).
-INDEX_TITLE = "Pokemon GO - events & agenda"
+INDEX_TITLE = "Pokemon GO \u2013 events & agenda"  # en dash, identiek aan het bestaande gepinde v1.9-topic
 
 # Grote events: eventType of naam-patronen (Community Days, seizoenen,
 # GO Fest-achtigen). Alles wat niet matched = klein event (forum-topic).

@@ -113,10 +113,19 @@ class WordPress:
 
     # ---------- agenda-index ----------
 
+    @staticmethod
+    def _dash_norm(s: str) -> str:
+        # en/em-dashes gelijkschakelen met koppelteken (v1.9 gebruikt een en dash in de titel)
+        return str(s).replace("\u2013", "-").replace("\u2014", "-").lower()
+
     async def find_index_topic(self, author_id: int) -> dict[str, Any] | None:
         topics = await self.list_author_topics(author_id)
+        target = self._dash_norm(config.INDEX_TITLE)
         for t in topics:
-            if config.INDEX_TITLE.lower() in str(t.get("title", "")).lower():
+            title = t.get("title", "")
+            if isinstance(title, dict):
+                title = str(title.get("rendered", ""))
+            if target in self._dash_norm(title):
                 return t
         return None
 
