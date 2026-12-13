@@ -29,6 +29,7 @@ class WordPress:
             headers={"user-agent": UA, "authorization": f"Basic {token}"},
         )
         self._setup: dict[str, Any] = {}
+        self.throttled = False  # True zodra een call HTTP 403 krijgt (host-REST-limiet)
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -36,10 +37,16 @@ class WordPress:
     # ---------- basis ----------
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
-        return await self.client.get(f"/wp-json/{path.lstrip('/')}", params=params or {})
+        r = await self.client.get(f"/wp-json/{path.lstrip('/')}", params=params or {})
+        if r.status_code == 403:
+            self.throttled = True
+        return r
 
     async def _post(self, path: str, payload: dict[str, Any]) -> httpx.Response:
-        return await self.client.post(f"/wp-json/{path.lstrip('/')}", json=payload)
+        r = await self.client.post(f"/wp-json/{path.lstrip('/')}", json=payload)
+        if r.status_code == 403:
+            self.throttled = True
+        return r
 
     async def me(self) -> dict[str, Any] | None:
         r = await self._get("wp/v2/users/me", {"context": "edit"})

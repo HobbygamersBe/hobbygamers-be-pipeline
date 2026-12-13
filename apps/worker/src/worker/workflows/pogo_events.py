@@ -18,6 +18,10 @@ from mistralai.workflows.client import get_mistral_client
 from pydantic import BaseModel, Field
 
 DAYS_NL = ["ma", "di", "wo", "do", "vr", "za", "zo"]
+# Host beperkt geverifieerde REST-calls (403 bij te veel kort na elkaar): bij een
+# 403 wacht de run dit aantal seconden en herstart zichzelf, max dit aantal retries.
+THROTTLE_WACHT_SEC = 2 * 3600
+THROTTLE_MAX_RETRIES = 2
 MONTHS_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
 
 
@@ -140,7 +144,7 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
 
         me = await wp.me()
         if not me:
-            return {"log": log, "todo": [], "author_id": 0, "forum_id": 0}
+            return {"log": log, "todo": [], "author_id": 0, "forum_id": 0, "throttled": wp.throttled}
         author_id = int(me["id"])
         forum_id = await wp.forum_id()
         topics = await wp.list_author_topics(author_id)
@@ -165,7 +169,7 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
         todo.sort(key=prio)
         log.append(f"PLAN: {len(todo)} nieuw(e) event(s) te verwerken "
                    f"({sum(1 for t in todo if t['big'])} groot, {sum(1 for t in todo if not t['big'])} klein).")
-        return {"log": log, "todo": todo, "author_id": author_id, "forum_id": forum_id}
+        return {"log": log, "todo": todo, "author_id": author_id, "forum_id": forum_id, "throttled": wp.throttled}
     finally:
         await wp.close()
 
@@ -213,7 +217,7 @@ async def process_event(item: dict[str, Any], dry_run: bool,
         if dry_run:
             log.append(f"DROOGLOOP: zou {'concept-bericht' if big else 'forum-topic'} '{title}' aanmaken "
                        f"({len(content_nl)} tekens).")
-            return {"log": log, "title": title, "big": big}
+            return {"log": log, "title": title, "big": big, "throttled": False}
         if big:
             post_id = await wp.create_draft_post(f"Pokemon GO: {ev['name'].strip()}", content_nl)
             if post_id:
@@ -223,7 +227,7 @@ async def process_event(item: dict[str, Any], dry_run: bool,
             topic_id = await wp.create_topic(forum_id, title, content_nl) if forum_id else 0
             if topic_id:
                 log.append(f"TOPIC: #{topic_id} aangemaakt voor '{ev['name']}'.")
-        return {"log": log, "title": title, "big": big}
+        return {"log": log, "title": title, "big": big, "throttled": wp.throttled}
     finally:
         await wp.close()
 
@@ -301,9 +305,17 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
         else:
             log.append(f"AGENDA: geen index-topic gevonden op titel '{config.INDEX_TITLE}' - "
                        "bestaande (gepinde) index zoeken en titel in config overnemen.")
-        return {"log": log}
+        return {"log": log, "throttled": wp.throttled}
     finally:
         await wp.close()
+
+
+@workflows.activity(start_to_close_timeout=timedelta(hours=3))
+async def wacht(seconden: int) -> dict[str, Any]:
+    """Wachten (bv. 2u) zodat de host-REST-limiet (403) kan aflopen."""
+    import asyncio
+    await asyncio.sleep(seconden)
+    return {"gewacht": seconden}
 
 
 # ------------------------------------------------------------------ workflow
@@ -312,23 +324,42 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
 class PogoEventPipeline:
     @workflows.workflow.entrypoint
     async def run(self, input: PipelineInput) -> PipelineReport:
-        plan = await fetch_and_plan(input.dry_run)
-        log: list[str] = plan.get("log", [])
-        report = PipelineReport(log=log)
-        todo = plan.get("todo", [])
-        if input.max_events and input.max_events > 0:
-            todo = todo[: input.max_events]
-        for item in todo:
-            result = await process_event(item, input.dry_run)
-            report.log.extend(result.get("log", []))
-            if not input.dry_run:
-                joined = " ".join(result.get("log", []))
-                if result.get("big") and "BERICHT:" in joined:
-                    report.new_drafts += 1
-                if not result.get("big") and "TOPIC:" in joined:
-                    report.new_topics += 1
-        idx = await update_index(input.dry_run, int(plan.get("author_id", 0) or 0))
-        report.log.extend(idx.get("log", []))
-        report.updated_index = any("AGENDA: index #" in r for r in report.log)
+        poging = 0
+        while True:
+            plan = await fetch_and_plan(input.dry_run)
+            log: list[str] = list(plan.get("log", []))
+            throttled = bool(plan.get("throttled"))
+            report = PipelineReport()
+            todo = plan.get("todo", [])
+            if input.max_events and input.max_events > 0:
+                todo = todo[: input.max_events]
+            for item in todo:
+                result = await process_event(item, input.dry_run)
+                log.extend(result.get("log", []))
+                throttled = throttled or bool(result.get("throttled"))
+                if not input.dry_run:
+                    joined = " ".join(result.get("log", []))
+                    if result.get("big") and "BERICHT:" in joined:
+                        report.new_drafts += 1
+                    if not result.get("big") and "TOPIC:" in joined:
+                        report.new_topics += 1
+            idx = await update_index(input.dry_run, int(plan.get("author_id", 0) or 0))
+            log.extend(idx.get("log", []))
+            throttled = throttled or bool(idx.get("throttled"))
+            report.log = log
+            report.updated_index = any("AGENDA: index #" in r for r in report.log)
+            if not throttled or input.dry_run or poging >= THROTTLE_MAX_RETRIES:
+                if throttled and not input.dry_run:
+                    report.log.append(
+                        f"THROTTLED: 403 bleef aanhouden na {poging + 1} poging(en); run gestopt. "
+                        "De volgende scheduled run pakt de rest op."
+                    )
+                break
+            poging += 1
+            report.log.append(
+                f"THROTTLED: 403 (host-REST-limiet); wacht {THROTTLE_WACHT_SEC // 3600} uur en "
+                f"herstart de run volledig (poging {poging + 1} van {THROTTLE_MAX_RETRIES + 1})."
+            )
+            await wacht(THROTTLE_WACHT_SEC)
         report.log.append("=== EINDE RUN ===")
         return report
