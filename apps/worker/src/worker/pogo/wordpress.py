@@ -133,9 +133,13 @@ class WordPress:
 
 
 def topic_key(name: str) -> str:
-    """Normalisatie voor dedupe: 'PKM GO <naam> (<datum>)' uit v1.9 moet matchen."""
+    """Normalisatie voor dedupe: 'PKM GO <naam> (<datum>)' uit v1.9 moet matchen.
+    Eventnamen bevatten zelf soms een datum tussen haakjes, bv.
+    '... (December 15, 2026)'; topic-titels worden bij de EERSTE '(' afgekapt,
+    dus die haakjes moeten uit de key weg anders matcht nooit iets."""
     key = name.lower().strip()
     key = re.sub(r"^\s*pkm\s*go\s*", "", key)
+    key = re.sub(r"\s*\([^)]*\d[^)]*\)", " ", key)
     key = re.sub(r"[^a-z0-9]", "", key)
     return key
 

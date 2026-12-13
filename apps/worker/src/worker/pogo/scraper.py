@@ -62,7 +62,7 @@ SECTION_BORDERS = [
     '<h2 id="bonuses"', '<h2 id="features"', '<h2 id="spawns"',
     '<h2 id="research"', '<h2 id="shiny"', '<h2 id="moves"',
     '<h2 id="go-pass"', '<h2 id="max-battles"', '<h2 id="eggs"',
-    '<h2 id="sales"', 'id="author-box"', "</article>",
+    '<h2 id="sales"', 'author-box', "</article>",
 ]
 
 _LIST_ITEM_RE = re.compile(r'<li class="pkmn-list-item".*?</li>', re.S)

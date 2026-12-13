@@ -12,7 +12,8 @@ Regels:
 - 'shiny', 'raid', 'spawn', 'XP', 'stardust', 'Candy XL' e.d. blijven onvertaald.
 - Voeg bovenaan geen titel toe; die is er al.
 - Eindig met een aanmoediging tot reacties als dat er nog niet staat.
-- Geef ALLEEN de HTML terug, geen uitleg eromheen."""
+- Geef ALLEEN de HTML terug, geen uitleg eromheen.
+- Zet de HTML NIET in een code-blok: geen triple backticks of quotes rond je antwoord."""
 
 SYSTEM_ARTICLE = """Je bent de event-redacteur van hobbygamers.be, een Belgische gamerssite.
 Je schrijft Nederlands (Belgie): vlot, enthousiast maar inhoudelijk onderbouwd,

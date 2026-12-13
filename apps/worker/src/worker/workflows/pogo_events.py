@@ -50,6 +50,20 @@ def fmt_datum(start, end) -> str:
     return f"{d(s)} {s.hour:02d}:{s.minute:02d} uur t/m {d(e)} {e.hour:02d}:{e.minute:02d} uur"
 
 
+def _strip_fence(text: str) -> str:
+    """AI-antwoord: code-omheining en losse quotes aan de randen weg."""
+    t = (text or "").strip()
+    t = re.sub(r"^(\x60\x60\x60[a-z]*\s*)+", "", t)
+    t = re.sub(r"(\x60\x60\x60\s*)+$", "", t)
+    t = t.strip()
+    for ch in ("\u201c", "\u201d", '"', "'"):
+        while t.startswith(ch):
+            t = t[1:].lstrip()
+        while t.endswith(ch):
+            t = t[:-1].rstrip()
+    return t
+
+
 def base_topic_html(ev: dict[str, Any], info: dict[str, Any]) -> str:
     """Zelfde opbouw als de PHP-snippet v1.9 (Engels); het model vertaalt ze daarna."""
     parts: list[str] = []
@@ -57,7 +71,12 @@ def base_topic_html(ev: dict[str, Any], info: dict[str, Any]) -> str:
         parts.append(f'<p><img src="{ev["image"]}" alt="{ev["name"]}" width="100%" /></p>')
     datum = fmt_datum(ev.get("start"), ev.get("end"))
     parts.append(f'<p><strong>{ev["name"]}</strong> runs {datum}.</p>')
-    parts.append('<p><span class="hg-event-status">Event</span></p>')
+    s_dt, e_dt = _parse_dt(ev.get("start")), _parse_dt(ev.get("end"))
+    if s_dt and e_dt:
+        ep_start = int(s_dt.replace(tzinfo=timezone.utc).timestamp())
+        ep_end = int(e_dt.replace(tzinfo=timezone.utc).timestamp())
+        parts.append(f'<p><span class="hg-event-status" data-start="{ep_start}" '
+                     f'data-end="{ep_end}">Binnenkort</span></p>')
     if ev.get("heading"):
         parts.append(f'<p><em>Category: {ev["heading"]}</em></p>')
     if info.get("raid_bosses"):
@@ -181,7 +200,7 @@ async def process_event(item: dict[str, Any], dry_run: bool,
             ],
             temperature=0.3,
         )
-        content_nl = (response.choices[0].message.content or "").strip()
+        content_nl = _strip_fence(response.choices[0].message.content or "")
     except Exception as exc:  # noqa: BLE001 - vangnet: Engelse fallback
         log.append(f"MODEL: vertaling mislukt ({exc}); Engelse fallback gebruikt.")
     if not content_nl or ("<p" not in content_nl and "<!-- wp:" not in content_nl):
