@@ -95,7 +95,7 @@ def base_topic_html(ev: dict[str, Any], info: dict[str, Any]) -> str:
         parts.append(f'<h3>{sec["label"]}</h3>{sec["html"]}')
     link = ev.get("link") or "https://leekduck.com/events/"
     parts.append(
-        f'<p>Full official event info: <a href="{link}" target="_blank" rel="noopener">LeekDuck.com - {ev["name"]}</a>.</p>'
+        f'<p class="hg-bron-regel">Full official event info: <a href="{link}" target="_blank" rel="noopener">LeekDuck.com - {ev["name"]}</a>.</p>'
     )
     parts.append("<p>Tip your fellow players, share your catches or ask questions below!</p>")
     parts.append("<p><em>Event info from LeekDuck.com, collected by ScrapedDuck.</em></p>")
