@@ -6,6 +6,7 @@ site draait daarom de Code Snippet "hgpx-bridge" met namespace hgpx/v1
 Authenticatie: application password van "Cox Cos News" (Basic auth).
 """
 
+import asyncio
 import base64
 import re
 from typing import Any
@@ -37,12 +38,16 @@ class WordPress:
     # ---------- basis ----------
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+        if config.WP_CALL_DELAY > 0:
+            await asyncio.sleep(config.WP_CALL_DELAY)
         r = await self.client.get(f"/wp-json/{path.lstrip('/')}", params=params or {})
         if r.status_code == 403:
             self.throttled = True
         return r
 
     async def _post(self, path: str, payload: dict[str, Any]) -> httpx.Response:
+        if config.WP_CALL_DELAY > 0:
+            await asyncio.sleep(config.WP_CALL_DELAY)
         r = await self.client.post(f"/wp-json/{path.lstrip('/')}", json=payload)
         if r.status_code == 403:
             self.throttled = True

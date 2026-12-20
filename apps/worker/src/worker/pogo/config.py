@@ -10,6 +10,9 @@ FORUM_SLUG = os.environ.get("HG_WP_FORUM_SLUG", "pokemon-go")
 # krijgt een REST-post automatisch de defaultcategorie "ad", les uit nov. 2026).
 CATEGORY_SLUG = os.environ.get("HG_WP_CATEGORY_SLUG", "belangrijk-go-nieuws")
 MODEL = os.environ.get("HG_MODEL", "mistral-small-latest")
+# Beleefdheidspauze (seconden) tussen WordPress REST-calls: smeert bursts uit
+# zodat de host-limiet (403 bij te veel authed calls kort na elkaar) niet aanslaat.
+WP_CALL_DELAY = float(os.environ.get("HG_WP_CALL_DELAY", "1.0"))
 
 EVENTS_URL = "https://raw.githubusercontent.com/bigfoott/ScrapedDuck/data/events.json"
 
