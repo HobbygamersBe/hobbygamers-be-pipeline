@@ -148,13 +148,17 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
         author_id = int(me["id"])
         forum_id = await wp.forum_id()
         topics = await wp.list_author_topics(author_id)
-        existing = wp_mod.existing_topic_keys(topics)
+        posts = await wp.list_posts(author_id, "publish,draft")
         log.append(f"WORDPRESS: auteur '{me.get('name')}' (id {author_id}), forum id {forum_id}, "
-                   f"{len(topics)} bestaande topics van de auteur.")
+                   f"{len(topics)} bestaande topics, {len(posts)} berichten (concept+gepubliceerd).")
 
         todo = []
         for ev in in_window:
             if wp_mod.find_topic_for_event(topics, ev["name"]):
+                continue
+            # Grote events worden site-berichten: geen duplicaat aanmaken als er
+            # al een concept of gepubliceerd bericht bestaat (titel 'Pokemon GO: <naam>').
+            if scraper.is_big_event(ev) and wp_mod.find_post_for_event(posts, ev["name"]):
                 continue
             todo.append({"ev": ev, "key": wp_mod.topic_key(ev["name"]), "big": scraper.is_big_event(ev)})
         def prio(item):
@@ -247,7 +251,7 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
                 return {"log": log}
             author_id = int(me["id"])
         topics = await wp.list_author_topics(author_id)
-        posts = await wp.list_published_posts(author_id)
+        posts = await wp.list_posts(author_id, "publish")
 
         items = []
         now = datetime.now(timezone.utc).replace(tzinfo=None)

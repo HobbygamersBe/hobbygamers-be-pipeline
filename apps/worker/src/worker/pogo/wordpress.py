@@ -126,10 +126,10 @@ class WordPress:
         import html as _html
         return _html.unescape(str(s)).replace("\u2013", "-").replace("\u2014", "-").lower()
 
-    async def list_published_posts(self, author_id: int) -> list[dict[str, Any]]:
-        """Gepubliceerde site-berichten van de auteur (voor grote events in de agenda)."""
+    async def list_posts(self, author_id: int, status: str = "publish") -> list[dict[str, Any]]:
+        """Site-berichten van de auteur; status bv. 'publish', 'draft' of 'publish,draft'."""
         r = await self._get("wp/v2/posts", {
-            "author": author_id, "per_page": 100, "status": "publish",
+            "author": author_id, "per_page": 100, "status": status,
             "orderby": "date", "order": "desc",
         })
         if r.status_code != 200:
