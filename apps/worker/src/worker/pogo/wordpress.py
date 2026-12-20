@@ -92,6 +92,14 @@ class WordPress:
             return 0
         return int(r.json()["id"])
 
+    async def create_reply(self, topic_id: int, content: str) -> int:
+        """Reactie onder een topic plaatsen (hgpx/v1/reply, bridge v1.1+)."""
+        r = await self._post("hgpx/v1/reply", {"topic_id": topic_id, "content": content})
+        if r.status_code not in (200, 201):
+            self.log.append(f"FOUT: hgpx/v1/reply gaf HTTP {r.status_code}: {r.text[:200]}")
+            return 0
+        return int(r.json()["id"])
+
     async def get_topic_content(self, topic_id: int) -> str:
         r = await self._get("hgpx/v1/topic", {"id": topic_id})
         if r.status_code != 200:

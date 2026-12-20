@@ -217,11 +217,24 @@ async def process_event(item: dict[str, Any], dry_run: bool,
         log.append("MODEL: leeg/ongeldig antwoord; Engelse fallback gebruikt.")
     title = f"PKM GO {ev['name'].strip()} ({datum})"
 
+    # --- counters voorbereiden (raid-/max-events: aparte reactie onder het topic) ---
+    bosses = [str(b["name"]) for b in info.get("raid_bosses", [])]
+    naam_l = (str(ev.get("name", "")) + " " + str(ev.get("eventType", ""))).lower()
+    is_max = ("dynamax" in naam_l) or ("gigantamax" in naam_l) or ("max monday" in naam_l)
+    if is_max and not bosses:
+        m = re.match("^(?:Dynamax|Gigantamax) (.+?) (?:during|in) ", str(ev.get("name", "")), re.I)
+        if m:
+            bosses = [m.group(1)]
+    do_count = bool(bosses) and (is_max or ev.get("eventType") in ("raid-battles", "raid-hour")) and not big
+
     wp = wp_mod.WordPress(log)
     try:
         if dry_run:
             log.append(f"DROOGLOOP: zou {'concept-bericht' if big else 'forum-topic'} '{title}' aanmaken "
                        f"({len(content_nl)} tekens).")
+            if do_count:
+                log.append(f"DROOGLOOP: zou counters-reactie onder het topic toevoegen "
+                           f"({len(bosses)} boss(es): {', '.join(bosses[:3])}).")
             return {"log": log, "title": title, "big": big, "throttled": False}
         if big:
             post_id = await wp.create_draft_post(f"Pokemon GO: {ev['name'].strip()}", content_nl)
@@ -232,6 +245,14 @@ async def process_event(item: dict[str, Any], dry_run: bool,
             topic_id = await wp.create_topic(forum_id, title, content_nl) if forum_id else 0
             if topic_id:
                 log.append(f"TOPIC: #{topic_id} aangemaakt voor '{ev['name']}'.")
+            if topic_id and do_count:
+                from worker.pogo import counters as counters_mod
+                counter_reply = await counters_mod.build_counter_reply(bosses, is_max)
+                if counter_reply:
+                    rid = await wp.create_reply(topic_id, counter_reply)
+                    if rid:
+                        log.append(f"REACTIE: counters-reactie #{rid} onder topic #{topic_id} "
+                                   "(types: PokeAPI, aanraders: eigen lijst).")
         return {"log": log, "title": title, "big": big, "throttled": wp.throttled}
     finally:
         await wp.close()
