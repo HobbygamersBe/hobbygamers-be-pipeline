@@ -126,6 +126,18 @@ class WordPress:
         import html as _html
         return _html.unescape(str(s)).replace("\u2013", "-").replace("\u2014", "-").lower()
 
+    async def list_published_posts(self, author_id: int) -> list[dict[str, Any]]:
+        """Gepubliceerde site-berichten van de auteur (voor grote events in de agenda)."""
+        r = await self._get("wp/v2/posts", {
+            "author": author_id, "per_page": 100, "status": "publish",
+            "orderby": "date", "order": "desc",
+        })
+        if r.status_code != 200:
+            self.log.append(f"FOUT: wp/v2/posts gaf HTTP {r.status_code}.")
+            return []
+        data = r.json()
+        return data if isinstance(data, list) else []
+
     async def find_index_topic(self, author_id: int, topics: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         if topics is None:
             topics = await self.list_author_topics(author_id)
@@ -160,6 +172,17 @@ def _plain_title(t: dict[str, Any]) -> str:
     title = _html.unescape(str(title))
     title = re.sub(r"<[^>]+>", "", title)
     return re.sub(r"\s+", " ", title).strip().lower()
+
+
+def find_post_for_event(posts: list[dict[str, Any]], event_name: str) -> dict[str, Any] | None:
+    """Gepubliceerd site-bericht zoeken dat bij een GROOT event hoort
+    (draft-titel is letterlijk 'Pokemon GO: <naam>')."""
+    needle = f"pokemon go: {str(event_name).strip().lower()}".strip()
+    for p in posts:
+        title = _plain_title(p)
+        if title == needle or title.startswith(needle):
+            return p
+    return None
 
 
 def find_topic_for_event(topics: list[dict[str, Any]], event_name: str) -> dict[str, Any] | None:

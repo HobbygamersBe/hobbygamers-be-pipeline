@@ -247,18 +247,27 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
                 return {"log": log}
             author_id = int(me["id"])
         topics = await wp.list_author_topics(author_id)
+        posts = await wp.list_published_posts(author_id)
 
         items = []
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         for ev in events:
-            topic = wp_mod.find_topic_for_event(topics, ev["name"])
-            if not topic:
-                continue
             s, e = _parse_dt(ev.get("start")), _parse_dt(ev.get("end"))
             if not s or (e and e < now):
                 continue
-            items.append({"ev": ev, "topic": topic, "start": s, "end": e,
-                          "loopt": bool(s <= now and e and now <= e)})
+            loopt = bool(s <= now and e and now <= e)
+            topic = wp_mod.find_topic_for_event(topics, ev["name"])
+            if topic:
+                items.append({"ev": ev, "start": s, "end": e, "loopt": loopt,
+                              "link": str(topic.get("link", ""))})
+                continue
+            # Groot event zonder forum-topic: in de agenda zodra het
+            # site-bericht gepubliceerd is (concept = nog niet tonen, dode link).
+            if scraper.is_big_event(ev):
+                post = wp_mod.find_post_for_event(posts, ev["name"])
+                if post:
+                    items.append({"ev": ev, "start": s, "end": e, "loopt": loopt,
+                                  "link": str(post.get("link", "")), "artikel": True})
         items.sort(key=lambda it: (-(it["start"].year * 12 + it["start"].month), it["start"]))
         log.append(f"AGENDA: {len(items)} toekomstige/lopende events met een topic.")
 
@@ -279,9 +288,10 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
             d2 = f"{DAYS_NL[it['end'].weekday()]} {it['end'].day} {MONTHS_NL[it['end'].month - 1]}"
             datum = d1 if it["start"].date() == it["end"].date() else f"{d1} t/m {d2}"
             loopt = ' <strong class="hg-loopt-nu">&#9654; loopt nu</strong>' if it["loopt"] else ""
+            artikel = ' <em>(site-bericht)</em>' if it.get("artikel") else ""
             html_parts.append(
                 f'<li><strong>{datum}</strong> &ndash; '
-                f'<a href="{it["topic"].get("link", "")}">{it["ev"]["name"]}</a>{loopt}</li>'
+                f'<a href="{it["link"]}">{it["ev"]["name"]}</a>{loopt}{artikel}</li>'
             )
         if huidige:
             html_parts.append("</ul>")
