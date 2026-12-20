@@ -151,6 +151,31 @@ def topic_key(name: str) -> str:
     return key
 
 
+def _plain_title(t: dict[str, Any]) -> str:
+    """Topictitel als platte tekst: entities gedecodeerd, tags weg, 1 spatie, lowercase."""
+    import html as _html
+    title = t.get("title", "")
+    if isinstance(title, dict):
+        title = str(title.get("rendered", ""))
+    title = _html.unescape(str(title))
+    title = re.sub(r"<[^>]+>", "", title)
+    return re.sub(r"\s+", " ", title).strip().lower()
+
+
+def find_topic_for_event(topics: list[dict[str, Any]], event_name: str) -> dict[str, Any] | None:
+    """Topic zoeken dat bij een event hoort. Titels zijn 'PKM GO <naam> (<datum>)'
+    waarin <naam> ZELF haakjes kan bevatten (bv. 'Tornadus (Therian Forme) ... Raid
+    Hour') - daarom niet op de eerste '(' afknippen maar op de volledige naam
+    matchen, gevolgd door einde of ' (' (de datum). HTML-entities (bv. &amp;)
+    worden aan beide kanten gedecodeerd."""
+    needle = f"pkm go {str(event_name).strip().lower()}".strip()
+    for t in topics:
+        title = _plain_title(t)
+        if title == needle or title.startswith(needle + " ("):
+            return t
+    return None
+
+
 def existing_topic_keys(topics: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Map van genormaliseerde eventnaam -> topic (titel bevat 'PKM GO <naam> (...)')."""
     out: dict[str, dict[str, Any]] = {}

@@ -154,10 +154,9 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
 
         todo = []
         for ev in in_window:
-            key = wp_mod.topic_key(ev["name"])
-            if key in existing:
+            if wp_mod.find_topic_for_event(topics, ev["name"]):
                 continue
-            todo.append({"ev": ev, "key": key, "big": scraper.is_big_event(ev)})
+            todo.append({"ev": ev, "key": wp_mod.topic_key(ev["name"]), "big": scraper.is_big_event(ev)})
         def prio(item):
             s = _parse_dt(item["ev"]["start"])
             e = _parse_dt(item["ev"]["end"])
@@ -167,6 +166,8 @@ async def fetch_and_plan(dry_run: bool) -> dict[str, Any]:
                 return (0, s)
             return (2, s)
         todo.sort(key=prio)
+        if todo and config.MAX_NEW_PER_DAY > 0:
+            todo = todo[: config.MAX_NEW_PER_DAY]
         log.append(f"PLAN: {len(todo)} nieuw(e) event(s) te verwerken "
                    f"({sum(1 for t in todo if t['big'])} groot, {sum(1 for t in todo if not t['big'])} klein).")
         return {"log": log, "todo": todo, "author_id": author_id, "forum_id": forum_id, "throttled": wp.throttled}
@@ -246,13 +247,11 @@ async def update_index(dry_run: bool, author_id: int) -> dict[str, Any]:
                 return {"log": log}
             author_id = int(me["id"])
         topics = await wp.list_author_topics(author_id)
-        existing = wp_mod.existing_topic_keys(topics)
 
         items = []
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         for ev in events:
-            key = wp_mod.topic_key(ev["name"])
-            topic = existing.get(key)
+            topic = wp_mod.find_topic_for_event(topics, ev["name"])
             if not topic:
                 continue
             s, e = _parse_dt(ev.get("start")), _parse_dt(ev.get("end"))
