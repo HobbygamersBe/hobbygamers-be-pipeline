@@ -122,6 +122,8 @@ ATTACKERS_BY_TYPE = {
 }
 
 _TYPE_CACHE = {}
+_DMAX_POOL = None  # cache per run: naam -> ATK van Dynamax/Gigantamax-capable Pokemon
+_HUB_DB = "https://db.pokemongohub.net/nl/pokemon-list/category/"
 
 
 def to_slug(name):
@@ -196,9 +198,81 @@ def counters_for(def_types, limit=6):
     return picks
 
 
+def _parse_pool_page(text, prefix, pool):
+    """Markdown-tabel van db.pokemongohub.net -> {naam: ATK}."""
+    for line in text.split("\n"):
+        if prefix not in line or " ATK" not in line:
+            continue
+        parts = [p.strip().replace("*", "") for p in line.split("|")]
+        if len(parts) < 6:
+            continue
+        naam = parts[2]
+        if not naam.startswith(prefix):
+            continue
+        naam = naam[len(prefix):].strip()
+        atk = 0
+        for p in parts:
+            if p.endswith(" ATK"):
+                try:
+                    atk = int(p.split(" ")[0])
+                except ValueError:
+                    atk = 0
+        if naam and atk > 0:
+            pool[naam] = max(pool.get(naam, 0), atk)
+
+
+async def fetch_dmax_pool():
+    """Alle Dynamax/Gigantamax-capable Pokemon in Pokemon GO, live van de
+    Pokemon GO Hub-database (Gigantamax-soorten kunnen ook Dynamaxen).
+    Leeg dict = bron onbereikbaar; de reply valt dan netjes terug op een noot."""
+    global _DMAX_POOL
+    if _DMAX_POOL is not None:
+        return _DMAX_POOL
+    pool = {}
+    async with httpx.AsyncClient(timeout=20) as client:
+        for cat in ("dynamax", "gigantamax"):
+            try:
+                r = await client.get(_HUB_DB + cat)
+            except Exception:
+                continue
+            if r.status_code == 200:
+                _parse_pool_page(r.text, cat.capitalize(), pool)
+    _DMAX_POOL = pool
+    return pool
+
+
+async def dynamax_picks(pool, weak, per_type_limit=3, scan_limit=60):
+    """Per zwak type de sterkste Dynamax-capable aanraders (hoogste ATK eerst).
+    Types komen van PokeAPI (gecached), max 10 lookups tegelijk."""
+    import asyncio
+    sorted_pool = sorted(pool.items(), key=lambda kv: -kv[1])[:scan_limit]
+    namen = [n for n, _ in sorted_pool]
+    types = [None] * len(namen)
+    for begin in range(0, len(namen), 10):
+        chunk = namen[begin:begin + 10]
+        result = await asyncio.gather(*[fetch_types(n) for n in chunk])
+        for i, tt in enumerate(result):
+            types[begin + i] = tt
+    per = {}
+    for soort in weak[:3]:
+        hits = []
+        for naam, tt in zip(namen, types):
+            if tt and soort in tt and naam not in hits:
+                hits.append(naam)
+            if len(hits) >= per_type_limit:
+                break
+        if hits:
+            per[soort] = hits
+    return per
+
+
 async def build_counter_reply(bosses, is_max=False):
-    """NL-reactie met counters per boss (max 3 bosses); None als er niets bruikbaars is."""
+    """NL-reactie met counters per boss (max 3 bosses); None als er niets bruikbaars is.
+    Normale raids: aanraders uit de gecureerde lijst (met moves). Max-gevechten:
+    uitsluitend Pokemon die in Pokemon GO al kunnen Dynamaxen/Gigantamaxen,
+    live opgehaald en gerangschikt op aanvalsstatistiek (moves verschillen in Max Battles)."""
     blocks = []
+    pool = await fetch_dmax_pool() if is_max else None
     for boss in list(bosses)[:3]:
         t = await fetch_types(boss)
         if not t:
@@ -208,12 +282,32 @@ async def build_counter_reply(bosses, is_max=False):
             )
             continue
         weak = weaknesses(t)
-        picks = counters_for(t)
-        if not weak or not picks:
+        if not weak:
             continue
         zwak = ", ".join(weak[:3])
         kop = ("Counters tegen <strong>" + str(boss) + "</strong> (" + "/".join(t)
                + "; zwak voor <strong>" + zwak + "</strong>):")
+        if is_max:
+            if pool:
+                per = await dynamax_picks(pool, weak)
+                if per:
+                    items = "".join(
+                        "<li><strong>" + soort + "</strong>: " + ", ".join(namen) + "</li>"
+                        for soort, namen in per.items()
+                    )
+                    blocks.append("<p>" + kop + "</p><ul>" + items + "</ul>")
+                else:
+                    blocks.append("<p>" + kop + " Geen geschikte Dynamax-aanraders gevonden; "
+                                  "kies zelf Pokemon die kunnen Dynamaxen met aanvallen van "
+                                  "deze types.</p>")
+            else:
+                blocks.append("<p>" + kop + " <em>De actuele lijst met Dynamax-capable Pokemon "
+                              "kon niet geladen worden; kies Pokemon die kunnen Dynamaxen met "
+                              "aanvallen van deze types.</em></p>")
+            continue
+        picks = counters_for(t)
+        if not picks:
+            continue
         items = "".join(
             "<li>" + n + " (" + fast + " + " + charged + ", " + soort + ")</li>"
             for (n, fast, charged), soort in picks
@@ -222,13 +316,16 @@ async def build_counter_reply(bosses, is_max=False):
     if not blocks:
         return None
     if is_max:
-        intro = ("Deze counters zijn berekend uit de type-zwaktes van de boss. "
-                 "In Dynamax- en Gigantamax-gevechten gelden dezelfde zwaktes; let erop dat je "
-                 "alleen Pokemon kunt inzetten die zelf kunnen Dynamaxen.")
+        intro = ("Deze aanraders zijn berekend uit de type-zwaktes van de boss en bevatten "
+                 "uitsluitend Pokemon die in Pokemon GO al kunnen Dynamaxen of Gigantamaxen, "
+                 "gerangschikt op aanvalsstatistiek. Met Max Moves van het juiste type doen "
+                 "ze extra veel schade.")
+        footer = ('<p class="hg-bron-regel"><em>Types via PokeAPI; Dynamax-capable lijst live van '
+                  'db.pokemongohub.net. Bij twijfel raadpleeg je altijd een actuele counter-gids.</em></p>')
     else:
         intro = ("Deze counters zijn berekend uit de type-zwaktes van de boss. "
                  "Neem voor zware raids een team met zoveel mogelijk van deze aanvallers en "
                  "kijk of je ze met dezelfde aanvallen kunt uitrusten.")
-    footer = ('<p class="hg-bron-regel"><em>Types via PokeAPI; de aanraders zijn een samengestelde '
-              'lijst van hobbygamers.be. Bij twijfel raadpleeg je altijd een actuele counter-gids.</em></p>')
+        footer = ('<p class="hg-bron-regel"><em>Types via PokeAPI; de aanraders zijn een samengestelde '
+                  'lijst van hobbygamers.be. Bij twijfel raadpleeg je altijd een actuele counter-gids.</em></p>')
     return "<p>" + intro + "</p>" + "".join(blocks) + footer
