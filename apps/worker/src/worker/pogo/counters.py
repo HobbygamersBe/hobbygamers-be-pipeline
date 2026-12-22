@@ -299,14 +299,16 @@ async def build_counter_reply(bosses, is_max=False):
                         for soort, namen in per.items()
                     )
                     blocks.append("<p>" + kop + "</p><ul>" + items + "</ul>")
-                    tanks = sorted(pool.items(), key=lambda kv: -(kv[1]["def"] * kv[1]["hp"]))[:3]
+                    tanks = sorted(pool.items(), key=lambda kv: -(kv[1]["def"] * kv[1]["hp"]))[:4]
                     if tanks:
                         blocks.append(
                             "<p><strong>Tank-tip voor je team:</strong> "
                             + ", ".join(n for n, _ in tanks)
                             + ". Deze Dynamax-capable Pokemon hebben de hoogste verdediging en HP "
                             "en vangen de klappen op terwijl je teamgenoten hun Max Moves opbouwen. "
-                            "Zo haal je met een klein team toch de hogere Max Battle-niveaus.</p>"
+                            "Ze staan op volgorde van kracht; heb je de eerste niet (sommige zijn "
+                            "zeldzaam), dan is de volgende een prima alternatief. Zo haal je met "
+                            "een klein team toch de hogere Max Battle-niveaus.</p>"
                         )
                 else:
                     blocks.append("<p>" + kop + " Geen geschikte Dynamax-aanraders gevonden; "
