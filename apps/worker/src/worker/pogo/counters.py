@@ -122,7 +122,7 @@ ATTACKERS_BY_TYPE = {
 }
 
 _TYPE_CACHE = {}
-_DMAX_POOL = None  # cache per run: naam -> ATK van Dynamax/Gigantamax-capable Pokemon
+_DMAX_POOL = None  # cache per run: naam -> {atk, def, hp} van Dynamax/Gigantamax-capable Pokemon
 _HUB_DB = "https://db.pokemongohub.net/nl/pokemon-list/category/"
 
 
@@ -199,7 +199,7 @@ def counters_for(def_types, limit=6):
 
 
 def _parse_pool_page(text, prefix, pool):
-    """Markdown-tabel van db.pokemongohub.net -> {naam: ATK}."""
+    """Markdown-tabel van db.pokemongohub.net -> {naam: {atk, def, hp}}."""
     for line in text.split("\n"):
         if prefix not in line or " ATK" not in line:
             continue
@@ -210,15 +210,18 @@ def _parse_pool_page(text, prefix, pool):
         if not naam.startswith(prefix):
             continue
         naam = naam[len(prefix):].strip()
-        atk = 0
+        stats = {}
         for p in parts:
-            if p.endswith(" ATK"):
-                try:
-                    atk = int(p.split(" ")[0])
-                except ValueError:
-                    atk = 0
-        if naam and atk > 0:
-            pool[naam] = max(pool.get(naam, 0), atk)
+            for kolom, veld in ((" ATK", "atk"), (" DEF", "def"), (" HP", "hp")):
+                if p.endswith(kolom):
+                    try:
+                        stats[veld] = int(p.split(" ")[0])
+                    except ValueError:
+                        pass
+        if naam and stats.get("atk", 0) > 0:
+            oud = pool.get(naam)
+            if not oud or stats["atk"] > oud["atk"]:
+                pool[naam] = stats
 
 
 async def fetch_dmax_pool():
@@ -245,7 +248,7 @@ async def dynamax_picks(pool, weak, per_type_limit=3, scan_limit=60):
     """Per zwak type de sterkste Dynamax-capable aanraders (hoogste ATK eerst).
     Types komen van PokeAPI (gecached), max 10 lookups tegelijk."""
     import asyncio
-    sorted_pool = sorted(pool.items(), key=lambda kv: -kv[1])[:scan_limit]
+    sorted_pool = sorted(pool.items(), key=lambda kv: -kv[1]["atk"])[:scan_limit]
     namen = [n for n, _ in sorted_pool]
     types = [None] * len(namen)
     for begin in range(0, len(namen), 10):
@@ -296,6 +299,15 @@ async def build_counter_reply(bosses, is_max=False):
                         for soort, namen in per.items()
                     )
                     blocks.append("<p>" + kop + "</p><ul>" + items + "</ul>")
+                    tanks = sorted(pool.items(), key=lambda kv: -(kv[1]["def"] * kv[1]["hp"]))[:3]
+                    if tanks:
+                        blocks.append(
+                            "<p><strong>Tank-tip voor je team:</strong> "
+                            + ", ".join(n for n, _ in tanks)
+                            + ". Deze Dynamax-capable Pokemon hebben de hoogste verdediging en HP "
+                            "en vangen de klappen op terwijl je teamgenoten hun Max Moves opbouwen. "
+                            "Zo haal je met een klein team toch de hogere Max Battle-niveaus.</p>"
+                        )
                 else:
                     blocks.append("<p>" + kop + " Geen geschikte Dynamax-aanraders gevonden; "
                                   "kies zelf Pokemon die kunnen Dynamaxen met aanvallen van "
